@@ -1,0 +1,105 @@
+name: Build Desktop Unsigned · Windows x64
+
+# 源码不在本仓库：checkout 直接拉上游 deepseek-ai/deepseek-harness。
+# 构建、安装依赖、打包全部在 GitHub 的 windows-2022 机器上完成。
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_repo:
+        description: '源码仓库'
+        type: string
+        default: deepseek-ai/deepseek-harness
+        required: true
+      source_ref:
+        description: '源码 tag 或分支'
+        type: string
+        default: dsh-v0.2.3-alpha.4
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CI: 'true'
+      DSH_TELEMETRY_DISABLED: '1'
+      DSH_PACKAGING_PRESET: test
+      DSH_PACKAGING_CONFIG_DIR: ${{ github.workspace }}/packaging-config
+      DSH_DESKTOP_PACKAGE_CACHE_DIR: ${{ github.workspace }}/.desktop-cache
+      ARTIFACT_DIR: ${{ github.workspace }}/apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ inputs.source_repo }}
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
+
+      - name: Show toolchain
+        run: |
+          node --version
+          corepack --version
+          tar --version
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@11.28.5 --activate
+          pnpm --version
+
+      - name: Write packaging presets
+        run: |
+          $root = $env:DSH_PACKAGING_CONFIG_DIR
+          New-Item -ItemType Directory -Force -Path (Join-Path $root 'presets') | Out-Null
+          @'
+          # Windows 未签名打包配置（test 预设）
+          # 文件名必须是 test.env：打包脚本按 <配置目录>/presets/<预设名>.env 读取
+
+          DSH_DESKTOP_APP_ID=com.deepseek.dsh
+          DSH_DESKTOP_AUTO_UPDATE_ENV=test
+          DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN=https://download.deepseek.com
+          DSH_DESKTOP_MANDATORY_UPDATE_CONFIG='{"allowedAuthOrigins":["https://download.deepseek.com"]}'
+          DOWNLOAD_TEST_ORIGIN=https://download.deepseek.com
+          DOWNLOAD_TEST_RELEASE_ID=0123456789abcdef0123456789abcdef
+          DSH_DESKTOP_WINDOWS_SIGNATURE_CACHE_CONCURRENCY=4
+          DSH_DESKTOP_WINDOWS_COMPRESSION_LEVEL=3
+          '@ | Set-Content -Encoding utf8 (Join-Path $root 'presets/test.env')
+          Get-Content (Join-Path $root 'presets/test.env')
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build unsigned Windows installer
+        run: pnpm run package:desktop:win:x64:unsigned
+
+      - name: List artifacts
+        if: always()
+        run: |
+          if (Test-Path $env:ARTIFACT_DIR) {
+            Get-ChildItem $env:ARTIFACT_DIR -File | Select-Object Name,Length
+          } else {
+            Write-Output "missing: $env:ARTIFACT_DIR"
+            Get-ChildItem 'apps/desktop/.desktop-build' -Recurse -Directory -ErrorAction SilentlyContinue | Select-Object FullName
+          }
+
+      - name: Upload installer
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deepseek-harness-win-x64-unsigned
+          path: |
+            ${{ env.ARTIFACT_DIR }}/*.exe
+            ${{ env.ARTIFACT_DIR }}/*.blockmap
+            ${{ env.ARTIFACT_DIR }}/*.yml
+          if-no-files-found: error
+          retention-days: 14
