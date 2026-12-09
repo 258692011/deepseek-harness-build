@@ -12,10 +12,9 @@ on:
         default: deepseek-ai/deepseek-harness
         required: true
       source_ref:
-        description: '源码 tag 或分支'
+        description: '源码 tag 或分支（留空用 master）'
         type: string
-        default: dsh-v0.2.3-alpha.4
-        required: true
+        required: false
 
 permissions:
   contents: read
