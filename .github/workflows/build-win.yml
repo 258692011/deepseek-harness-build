@@ -62,9 +62,6 @@ jobs:
           $root = $env:DSH_PACKAGING_CONFIG_DIR
           New-Item -ItemType Directory -Force -Path (Join-Path $root 'presets') | Out-Null
           @'
-          # Windows 未签名打包配置（test 预设）
-          # 文件名必须是 test.env：打包脚本按 <配置目录>/presets/<预设名>.env 读取
-
           DSH_DESKTOP_APP_ID=com.deepseek.dsh
           DSH_DESKTOP_AUTO_UPDATE_ENV=test
           DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN=https://download.deepseek.com
