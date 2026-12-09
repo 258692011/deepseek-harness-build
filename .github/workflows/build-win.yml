@@ -107,6 +107,5 @@ jobs:
           path: |
             ${{ env.ARTIFACT_DIR }}/*.exe
             ${{ env.ARTIFACT_DIR }}/*.blockmap
-            ${{ env.ARTIFACT_DIR }}/*.yml
           if-no-files-found: error
           retention-days: 14
