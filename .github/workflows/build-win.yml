@@ -36,25 +36,38 @@ jobs:
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7.0.1
         with:
           repository: ${{ inputs.source_repo }}
           ref: ${{ inputs.source_ref }}
           fetch-depth: 0
 
+      # pnpm 必须先于 setup-node：后者按 pnpm 的 store 做依赖缓存。
+      # 版本取自 package.json 的 packageManager 字段，不用手写。
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      # 上游要求 Node ^24.22.3；镜像自带的 22.x 不满足，必须显式安装。
+      - name: Setup Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '^24.22.3'
+          cache: pnpm
+
+      # 打包要 dotnet publish 编译 CUA 的 .NET 组件。
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Show toolchain
         run: |
           node --version
-          corepack --version
+          pnpm --version
+          dotnet --version
           tar --version
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-
-      - name: Enable pnpm
-        run: |
-          corepack enable
-          corepack prepare pnpm@11.28.5 --activate
-          pnpm --version
 
       - name: Write packaging presets
         run: |
@@ -100,7 +113,7 @@ jobs:
 
       - name: Upload installer
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: deepseek-harness-win-x64
           path: |
