@@ -17,7 +17,8 @@ on:
         required: false
 
 permissions:
-  contents: read
+  # 发 Release 要写权限；checkout 上游是只读的，不受影响。
+  contents: write
 
 jobs:
   package:
@@ -121,3 +122,56 @@ jobs:
             ${{ env.ARTIFACT_DIR }}/*.blockmap
           if-no-files-found: error
           retention-days: 14
+
+      # artifact 下载一定被 GitHub 包成 zip，所以再挂一份到 Release：
+      # Releases 页的附件是原始文件，点下载就是 exe。
+      # 只放 exe，blockmap 留在 artifact 里——本仓库的更新源指向
+      # download.deepseek.com，不走 GitHub 差量更新。
+      - name: Publish release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REPO: ${{ inputs.source_repo }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          $repo = '${{ github.repository }}'
+          $exe = Get-ChildItem $env:ARTIFACT_DIR -Filter '*.exe' | Select-Object -First 1
+          if (-not $exe) { throw "没有找到 exe：$env:ARTIFACT_DIR" }
+
+          # 版本从文件名取：deepseek-harness-<版本>-win-x64.exe
+          $version = ($exe.BaseName -replace '^deepseek-harness-', '') -replace '-win-x64$', ''
+          if ([string]::IsNullOrWhiteSpace($version) -or $version -eq $exe.BaseName) {
+            throw "无法从文件名解析版本：$($exe.Name)"
+          }
+
+          $tag = "v$version"
+          $ref = if ($env:SOURCE_REF) { $env:SOURCE_REF } else { 'master' }
+          $sha = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
+          $body = "未签名 Windows x64 安装包（SmartScreen 会拦，选「更多信息 → 仍要运行」）。`n`n" +
+                  "来源：$($env:SOURCE_REPO)@$ref`n" +
+                  "构建：[#$($env:GITHUB_RUN_NUMBER)]($($env:RUN_URL))`n" +
+                  "SHA256：``$sha``"
+
+          # 同版本重跑时换掉旧 Release，避免标签冲突。
+          gh release view $tag --repo $repo *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release delete $tag --repo $repo --yes --cleanup-tag
+            if ($LASTEXITCODE -ne 0) { throw "删除旧 Release $tag 失败" }
+          }
+
+          $ghArgs = @(
+            'release', 'create', $tag, $exe.FullName,
+            '--repo', $repo,
+            '--title', "DeepSeek Harness $version · Windows x64",
+            '--notes', $body
+          )
+          if ($version -match '(?i)alpha|beta|rc|pre|dev|nightly') {
+            $ghArgs += '--prerelease'
+          } else {
+            $ghArgs += '--latest'
+          }
+
+          gh @ghArgs
+          if ($LASTEXITCODE -ne 0) { throw "发布 $tag 失败" }
+          Write-Output "已发布：https://github.com/$repo/releases/tag/$tag"
